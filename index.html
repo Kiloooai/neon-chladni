@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Chladni</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  overflow:hidden; background:#000; font-family:'Courier New',monospace; color:#0ff;
+  text-shadow:0 0 5px #0ff; cursor:crosshair;
+}
+canvas{ display:block; }
+.controls{
+  position:absolute; top:20px; left:20px; background:rgba(0,0,0,0.7);
+  padding:12px; border-radius:8px; border:1px solid rgba(0,255,255,0.3);
+  backdrop-filter:blur(4px); z-index:100; user-select:none; width:200px; font-size:12px;
+}
+h2{ margin-bottom:8px; color:#ff0; text-shadow:0 0 8px #ff0; font-size:14px; }
+.control-group{ margin-bottom:8px; }
+label{ display:block; font-size:10px; color:#f0f; margin-bottom:3px; }
+.value-display{ float:right; color:#fff; font-weight:bold; }
+input[type=range]{ width:100%; accent-color:#ff0; }
+.buttons{ display:flex; gap:6px; margin-top:8px; }
+button{
+  flex:1; padding:6px; background:transparent; border:1px solid #0ff; color:#0ff;
+  border-radius:4px; cursor:pointer; font-family:inherit; font-size:10px;
+}
+button:hover{ background:rgba(0,255,255,0.1); }
+.stats{
+  position:absolute; top:20px; right:20px; color:#0f0;
+  text-shadow:0 0 8px #0f0; font-size:12px; background:rgba(0,0,0,0.7);
+  padding:8px; border-radius:6px; border:1px solid rgba(0,255,0,0.3);
+}
+.instructions{
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+  color:#888; font-size:11px; text-align:center; max-width:500px; pointer-events:none;
+}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div class="controls">
+<h2>◎ NEON CHLADNI</h2>
+<div class="control-group">
+<label>Freq X <span class="value-display" id="fxVal">12</span></label>
+<input type="range" id="freqX" min="1" max="30" step="1" value="12">
+</div>
+<div class="control-group">
+<label>Freq Y <span class="value-display" id="fyVal">12</span></label>
+<input type="range" id="freqY" min="1" max="30" step="1" value="12">
+</div>
+<div class="control-group">
+<label>Damping <span class="value-display" id="dampVal">0.96</span></label>
+<input type="range" id="damping" min="0.90" max="0.99" step="0.001" value="0.96">
+</div>
+<div class="control-group">
+<label>Sand Count <span class="value-display" id="sandVal">2000</span></label>
+<input type="range" id="sandCount" min="100" max="5000" value="2000">
+</div>
+<div class="control-group">
+<label>Step Size <span class="value-display" id="stepVal">2</span></label>
+<input type="range" id="stepSize" min="1" max="5" value="2">
+</div>
+<div class="control-group">
+<label>Accent Color <span class="value-display" id="accentVal">Magenta</span></label>
+<select id="accentColor" style="width:100%; background:#000; color:#0ff; border:1px solid #0ff; border-radius:4px; padding:4px;">
+  <option value="magenta">Magenta</option>
+  <option value="cyan">Cyan</option>
+  <option value="yellow">Yellow</option>
+  <option value="lime">Lime</option>
+  <option value="orange">Orange</option>
+</select>
+</div>
+<div class="buttons">
+<button id="clearBtn">Clear</button>
+<button id="resetBtn">Reset Sand</button>
+</div>
+</div>
+
+<div class="stats">
+<div>Sand: <span id="sandStat">0</span></div>
+<div>FPS: <span id="fps">60</span></div>
+</div>
+
+<div class="instructions">
+Chladni plate simulation. Sand collects at nodal lines (zero displacement). Adjust fx/fy to explore patterns. Click to add sand.
+</div>
+
+<script>
+const canvas=document.getElementById('canvas'); const ctx=canvas.getContext('2d');
+// Controls
+const fxSlider=document.getElementById('freqX'); const fySlider=document.getElementById('freqY');
+const dampSlider=document.getElementById('damping'); const sandSlider=document.getElementById('sandCount');
+const stepSlider=document.getElementById('stepSize'); const accentSel=document.getElementById('accentColor');
+const clearBtn=document.getElementById('clearBtn'); const resetBtn=document.getElementById('resetBtn');
+const sandEl=document.getElementById('sandStat'); const fpsEl=document.getElementById('fps');
+
+function updateDisplays(){
+  document.getElementById('fxVal').textContent=fxSlider.value;
+  document.getElementById('fyVal').textContent=fySlider.value;
+  document.getElementById('dampVal').textContent=dampSlider.value;
+  document.getElementById('sandVal').textContent=sandSlider.value;
+  document.getElementById('stepVal').textContent=stepSlider.value;
+  document.getElementById('accentVal').textContent=accentSel.value;
+}
+[fxSlider,fySlider,dampSlider,sandSlider,stepSlider,accentSel].forEach(e=>e.addEventListener('input',updateDisplays));
+
+let width,height,halfW,halfH; let running=true; let lastTime=0; let frameCount=0; let lastFpsTime=0; let hueCycle=0;
+
+// Chladni plate simulation parameters
+let fx=12, fy=12; let damping=0.96; let targetSandCount=2000; let stepSize=2;
+
+// Sand grains: {x,y,vx,vy,life}
+let sand=[];
+
+function resize(){ width=canvas.width=window.innerWidth; height=canvas.height=window.innerHeight; halfW=width/2; halfH=height/2; }
+window.addEventListener('resize',resize); resize();
+
+canvas.addEventListener('mousedown',e=>{ addSandAt(e.clientX, e.clientY, 100); });
+clearBtn.addEventListener('click',()=>{ sand=[]; ctx.fillStyle='#000'; ctx.fillRect(0,0,width,height); });
+resetBtn.addEventListener('click',()=>{ sand=[]; initSand(); });
+
+function initSand(){
+  sand=[];
+  for(let i=0;i<targetSandCount;i++){
+    const x=Math.random()*width; const y=Math.random()*height;
+    sand.push({x, y, vx:0, vy:0, life:1});
+  }
+}
+initSand();
+
+function addSandAt(cx,cy,count){
+  for(let i=0;i<count;i++){
+    const angle=Math.random()*Math.PI*2; const r=Math.random()*50;
+    const x = cx + Math.cos(angle)*r; const y = cy + Math.sin(angle)*r;
+    sand.push({x, y, vx:0, vy:0, life:Math.random()*200+200});
+  }
+}
+
+// Compute displacement amplitude at (x,y) — square of sin(nxπx/L) + sin(nyπy/L)
+function displacementSquared(x,y){
+  // Normalize to [-1,1] across canvas
+  const nx = (x-halfW)/halfW; const ny = (y-halfH)/halfH;
+  const ampX = Math.sin(fx * Math.PI * nx);
+  const ampY = Math.sin(fy * Math.PI * ny);
+  return ampX*ampX + ampY*ampY; // ranges 0..2
+}
+
+function updateSand(){
+  for(const p of sand){
+    // Compute gradient of displacement squared to get force toward nodes
+    // F ~ -grad(D) where D = sin^2(freq*pos) + sin^2(freq*pos)
+    // grad(sin^2(k*x)) = 2*sin(k*x)*cos(k*x)*k = k*sin(2kx)
+    const nx = (p.x-halfW)/halfW; const ny = (p.y-halfH)/halfH;
+    const kx = fx * Math.PI; const ky = fy * Math.PI;
+    const gx = kx * Math.sin(2*kx*nx);
+    const gy = ky * Math.sin(2*ky*ny);
+    // Force toward nearest nodal lines: push away from antinodes
+    p.vx -= gx * 0.05;
+    p.vy -= gy * 0.05;
+    // Damping
+    p.vx *= damping; p.vy *= damping;
+    // Move
+    p.x += p.vx * stepSize; p.y += p.vy * stepSize;
+    // Wrap edges
+    if(p.x<0) p.x=width; if(p.x>width) p.x=0;
+    if(p.y<0) p.y=height; if(p.y>height) p.y=0;
+    p.life--;
+  }
+  // Remove dead grains; respawn if too few to maintain population
+  for(let i=sand.length-1;i>=0;i--) if(sand[i].life<=0) sand.splice(i,1);
+  if(sand.length < targetSandCount*0.9){
+    const needed = targetSandCount - sand.length;
+    for(let i=0;i<needed;i++){
+      const x=Math.random()*width; const y=Math.random()*height;
+      sand.push({x,y,vx:0,vy:0,life:Math.random()*200+200});
+    }
+  }
+}
+
+function draw(){
+  ctx.fillStyle='rgba(0,0,0,0.1)';
+  ctx.fillRect(0,0,width,height);
+  const accent=accentSel.value;
+  for(const p of sand){
+    const alpha=p.life/400;
+    const baseHue = hueCycle%360;
+    const hue = (baseHue + (accent==='magenta'?300: accent==='cyan'?180: accent==='yellow'?60: accent==='lime'?120: accent==='orange'?30:0))%360;
+    ctx.fillStyle=`hsla(${hue},100%,70%,${alpha})`;
+    ctx.shadowColor=`hsla(${hue},100%,60%,${alpha})`; ctx.shadowBlur=3;
+    ctx.fillRect(p.x-1,p.y-1,2,2);
+  }
+  ctx.shadowBlur=0;
+  sandEl.textContent=sand.length;
+}
+
+function animate(timestamp){
+  const delta=timestamp-lastTime||16; lastTime=timestamp;
+  frameCount++;
+  if(timestamp-lastFpsTime>=1000){ fpsEl.textContent=frameCount; frameCount=0; lastFpsTime=timestamp; }
+  if(running){
+    hueCycle=(hueCycle+0.05*delta*0.01)%360;
+    fx=parseFloat(fxSlider.value); fy=parseFloat(fySlider.value);
+    damping=parseFloat(dampSlider.value); targetSandCount=parseInt(sandSlider.value);
+    stepSize=parseFloat(stepSlider.value);
+    updateSand();
+    draw();
+  }
+  requestAnimationFrame(animate);
+}
+
+updateDisplays(); animate(0);
+</script>
+</body>
+</html>
